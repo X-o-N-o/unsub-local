@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>unsub-local</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #fff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e3e1dc;
+    --accent: #1f5fd1; --ok: #1a7f4b; --warn: #a15c00; --bad: #b3261e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #17171a; --card: #212125; --ink: #ececee; --muted: #9a9aa2;
+            --line: #34343a; --accent: #7aa7ff; --ok: #5cc98d; --warn: #e2a64a;
+            --bad: #ff8a80; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 24px 20px 80px; }
+  header { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
+  h1 { font-size: 22px; margin: 0; flex: 1; }
+  h2 { font-size: 16px; margin: 0 0 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+          padding: 16px; margin-bottom: 16px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  form.login { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+               gap: 10px; align-items: end; }
+  label { display: block; font-size: 12px; color: var(--muted); }
+  input, select { width: 100%; padding: 8px 10px; margin-top: 3px; font: inherit;
+          color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+          border-radius: 7px; }
+  input[type=checkbox] { width: auto; margin: 0; }
+  button { font: inherit; padding: 8px 14px; border-radius: 7px; cursor: pointer;
+           border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  @media (prefers-color-scheme: dark) { button.primary { color: #10131a; } }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .row > .grow { flex: 1; min-width: 160px; }
+  .row select, .row input[type=search] { width: auto; margin: 0; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+  th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 500; }
+  th, td { padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .who { font-weight: 600; overflow-wrap: anywhere; }
+  .sub { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 99px;
+           border: 1px solid var(--line); white-space: nowrap; }
+  .done { color: var(--ok); } .manual { color: var(--warn); } .failed { color: var(--bad); }
+  .error { color: var(--bad); margin-top: 8px; }
+  progress { width: 220px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>unsub-local</h1>
+    <span class="muted">Runs on this computer only. Nothing is saved.</span>
+    <button id="quit">Log out &amp; quit</button>
+  </header>
+
+  <section class="card">
+    <h2>Add a mail account</h2>
+    <form class="login" id="login">
+      <label>IMAP server<input name="host" placeholder="imap.example.com" required></label>
+      <label>Port<input name="port" type="number" value="993" required></label>
+      <label>Email / user name<input name="user" type="email" autocomplete="off" required></label>
+      <label>App password<input name="password" type="password" autocomplete="off" required></label>
+      <label>SMTP server (optional)<input name="smtp_host" placeholder="guessed from IMAP"></label>
+      <button class="primary" type="submit">Log in</button>
+    </form>
+    <div class="muted" style="margin-top:8px">The password is kept in memory until you quit.
+      SMTP is only used when a newsletter can only be cancelled by email.</div>
+    <div class="error" id="login-error"></div>
+  </section>
+
+  <div id="accounts"></div>
+</main>
+
+<script>
+const token = location.hash.slice(1);
+const $ = (sel, root = document) => root.querySelector(sel);
+const selected = {};   // account id -> Set of sender emails
+const filters = {};    // account id -> filter text
+let state = { accounts: [] };
+let busy = false;
+
+async function api(path, body) {
+  const options = { headers: { "X-Token": token } };
+  if (body) {
+    options.method = "POST";
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "request failed");
+  return data;
+}
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+async function refresh() {
+  state = await api("/api/state");
+  render();
+  if (state.accounts.some(a => a.scan.state === "running")) setTimeout(refresh, 800);
+}
+
+function render() {
+  const root = $("#accounts");
+  root.replaceChildren(...state.accounts.map(renderAccount));
+}
+
+function renderAccount(account) {
+  const picked = selected[account.id] ||= new Set();
+  const card = el("section", { className: "card" });
+  card.append(el("h2", {}, account.user + " ", el("span", { className: "muted" }, account.host)));
+
+  const months = el("select", {},
+    ...[[3, "Last 3 months"], [12, "Last 12 months"], [36, "Last 3 years"], [0, "All mail"]]
+      .map(([value, text]) => el("option", { value, textContent: text, selected: value === 12 })));
+  const scanning = account.scan.state === "running";
+  const scanButton = el("button", { className: "primary", disabled: scanning || busy,
+    textContent: account.scan.state === "done" ? "Scan again" : "Scan inbox" });
+  scanButton.onclick = async () => {
+    picked.clear();
+    await api("/api/scan", { account: account.id, months: Number(months.value) });
+    refresh();
+  };
+  const scanRow = el("div", { className: "row" }, months, scanButton);
+  if (scanning) {
+    scanRow.append(el("progress", { max: account.scan.total || 1, value: account.scan.done }),
+      el("span", { className: "muted" }, `${account.scan.done} / ${account.scan.total} mails`));
+  }
+  card.append(scanRow);
+  if (account.scan.state === "error") {
+    card.append(el("div", { className: "error" }, "Scan failed: " + account.scan.error));
+  }
+  if (account.scan.state !== "done") return card;
+  if (!account.senders.length) {
+    card.append(el("p", { className: "muted" }, "No newsletters found in this period."));
+    return card;
+  }
+
+  const filterText = (filters[account.id] || "").toLowerCase();
+  const visible = account.senders.filter(s =>
+    (s.email + " " + s.name).toLowerCase().includes(filterText));
+  const pending = visible.filter(s => s.status === "pending");
+
+  const cleanup = el("select", { id: "cleanup-" + account.id },
+    el("option", { value: "", textContent: "Keep the mails" }),
+    ...account.folders.map(f => el("option", { value: f,
+      textContent: f === "trash" ? "Move mails to trash" : "Archive mails" })));
+  cleanup.value = cleanupChoice[account.id] || "";
+  cleanup.onchange = () => { cleanupChoice[account.id] = cleanup.value; };
+
+  const search = el("input", { type: "search", placeholder: "Filter senders",
+    value: filters[account.id] || "", className: "grow" });
+  search.oninput = () => {
+    filters[account.id] = search.value;
+    render();
+    const again = $(`#search-${account.id}`);
+    again.focus();
+    again.setSelectionRange(again.value.length, again.value.length);
+  };
+  search.id = "search-" + account.id;
+
+  const count = [...picked].filter(e => pending.some(s => s.email === e)).length;
+  const bulk = el("button", { className: "primary", disabled: busy || !count,
+    textContent: `Unsubscribe selected (${count})` });
+  bulk.onclick = () => unsubscribeMany(account, pending.filter(s => picked.has(s.email)));
+
+  const all = el("input", { type: "checkbox",
+    checked: pending.length > 0 && pending.every(s => picked.has(s.email)) });
+  all.onchange = () => {
+    pending.forEach(s => all.checked ? picked.add(s.email) : picked.delete(s.email));
+    render();
+  };
+
+  card.append(el("div", { className: "row", style: "margin-top:14px" },
+    search, el("span", { className: "muted" }, "After unsubscribing:"), cleanup, bulk));
+
+  const table = el("table", {},
+    el("thead", {}, el("tr", {}, el("th", {}, all), el("th", {}, "Sender"),
+      el("th", { style: "text-align:right" }, "Mails"), el("th", {}, "Latest"),
+      el("th", {}, "Method"), el("th", {}, ""))));
+  const body = el("tbody");
+  for (const sender of visible) body.append(renderSender(account, sender, picked));
+  table.append(body);
+  card.append(table);
+  return card;
+}
+
+const cleanupChoice = {};
+
+function renderSender(account, sender, picked) {
+  const box = el("input", { type: "checkbox", checked: picked.has(sender.email),
+    disabled: sender.status !== "pending" });
+  box.onchange = () => {
+    box.checked ? picked.add(sender.email) : picked.delete(sender.email);
+    render();
+  };
+  const date = sender.latest > 0 ? new Date(sender.latest * 1000).toLocaleDateString() : "";
+  const action = el("td");
+  if (sender.status === "pending") {
+    const button = el("button", { textContent: "Unsubscribe", disabled: busy });
+    button.onclick = () => unsubscribeMany(account, [sender], false);
+    action.append(button);
+  } else if (sender.status === "done") {
+    const extra = sender.cleaned === "trash" ? ", mails moved to trash"
+                : sender.cleaned === "archive" ? ", mails archived" : "";
+    action.append(el("span", { className: "done" }, "Unsubscribed" + extra));
+    if (sender.detail) action.append(el("div", { className: "sub" }, sender.detail));
+  } else {
+    action.append(el("span", { className: sender.status },
+      sender.status === "manual" ? "Needs your browser" : "Failed"));
+    if (sender.status === "manual" && /^https?:\/\//i.test(sender.url)) {
+      action.append(" ", el("a", { href: sender.url, target: "_blank",
+        rel: "noopener noreferrer", textContent: "Open link" }));
+    }
+    if (sender.status === "failed") {
+      const retry = el("button", { textContent: "Retry", disabled: busy });
+      retry.onclick = () => unsubscribeMany(account, [sender], false);
+      action.append(" ", retry);
+    }
+    if (sender.detail) action.append(el("div", { className: "sub" }, sender.detail));
+  }
+  return el("tr", {},
+    el("td", {}, box),
+    el("td", {}, el("div", { className: "who" }, sender.name || sender.email),
+      el("div", { className: "sub" }, sender.name ? sender.email : "")),
+    el("td", { className: "num" }, String(sender.count)),
+    el("td", {}, el("div", { className: "sub" }, date),
+      el("div", { className: "sub" }, sender.subject)),
+    el("td", {}, el("span", { className: "badge" }, sender.method)),
+    action);
+}
+
+async function unsubscribeMany(account, senders, confirmFirst = true) {
+  const cleanup = cleanupChoice[account.id] || "";
+  if (confirmFirst) {
+    const note = cleanup === "trash" ? " Their mails will be moved to the trash."
+               : cleanup === "archive" ? " Their mails will be archived." : "";
+    if (!confirm(`Unsubscribe from ${senders.length} sender(s)?${note}`)) return;
+  }
+  busy = true;
+  render();
+  for (const sender of senders) {
+    try {
+      await api("/api/unsubscribe", { account: account.id, sender: sender.email, cleanup });
+    } catch (error) {
+      alert(`${sender.email}: ${error.message}`);
+      break;
+    }
+    selected[account.id].delete(sender.email);
+    state = await api("/api/state");
+    render();
+  }
+  busy = false;
+  refresh();
+}
+
+$("#login").onsubmit = async event => {
+  event.preventDefault();
+  const form = event.target;
+  const button = $("button", form);
+  $("#login-error").textContent = "";
+  button.disabled = true;
+  try {
+    await api("/api/login", Object.fromEntries(new FormData(form)));
+    form.password.value = "";
+    form.user.value = "";
+    refresh();
+  } catch (error) {
+    $("#login-error").textContent = error.message;
+  }
+  button.disabled = false;
+};
+
+$("#quit").onclick = async () => {
+  try { await api("/api/logout", {}); } catch (error) {}
+  document.body.replaceChildren(el("main", {}, el("div", { className: "card" },
+    el("h2", {}, "Logged out"),
+    el("p", {}, "All mail connections are closed and unsub-local has stopped. " +
+      "You can close this tab."))));
+};
+
+refresh().catch(() => {
+  $("#login-error").textContent =
+    "Cannot reach unsub-local. Open the link printed in your terminal.";
+});
+</script>
+</body>
+</html>

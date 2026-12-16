@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "unsub-local"
+version = "0.1.0"
+description = "Scan your mailbox for newsletters and unsubscribe locally. No stored credentials, no dependencies."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+unsub-local = "unsub_local.__main__:main"
+
+[tool.setuptools]
+packages = ["unsub_local"]
+
+[tool.setuptools.package-data]
+unsub_local = ["ui.html"]
