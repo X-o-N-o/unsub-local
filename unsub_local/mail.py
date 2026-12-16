@@ -166,6 +166,8 @@ class Account:
         self.smtp_port = smtp_port
         self._password = password
         self.lock = threading.Lock()
+        self._logout_lock = threading.Lock()
+        self._closed = False
         self.senders = {}
         self.progress = {"state": "idle", "done": 0, "total": 0, "error": ""}
         try:
@@ -300,12 +302,25 @@ class Account:
     # -- session ----------------------------------------------------------
 
     def logout(self):
+        with self._logout_lock:
+            if self._closed:
+                return
+            self._closed = True
         self._password = None
         self.senders = {}
+        # Wait briefly for a running scan; if it does not finish, cut the
+        # connection instead of sharing the socket between two threads.
+        idle = self.lock.acquire(timeout=2)
         try:
-            self.imap.logout()
+            if idle:
+                self.imap.logout()
+            else:
+                self.imap.shutdown()
         except (imaplib.IMAP4.error, OSError):
             pass
+        finally:
+            if idle:
+                self.lock.release()
 
     def public_state(self):
         senders = []
