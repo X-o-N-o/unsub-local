@@ -7,13 +7,13 @@ and has no dependencies beyond Python.
 ## Run it
 
 ```bash
-uvx --from git+https://github.com/Xonox/unsub-local unsub-local
+uvx --from git+https://github.com/X-o-N-o/unsub-local unsub-local
 ```
 
 Or without installing anything:
 
 ```bash
-git clone https://github.com/Xonox/unsub-local
+git clone https://github.com/X-o-N-o/unsub-local
 cd unsub-local
 python3 -m unsub_local
 ```
