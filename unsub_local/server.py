@@ -10,6 +10,9 @@ from .mail import Account, MailError
 
 UI_FILE = Path(__file__).with_name("ui.html")
 MAX_BODY = 64 * 1024
+# The page may talk to this server and load sender logos over https, nothing else.
+CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+       "img-src https:; connect-src 'self'; base-uri 'none'; form-action 'none'")
 
 
 class App:
@@ -103,6 +106,7 @@ class App:
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Security-Policy", CSP)
                 self.end_headers()
                 self.wfile.write(data)
 

@@ -4,6 +4,10 @@ Log in to your mailbox, see every newsletter sender, unsubscribe with one
 click (or all at once), log out. It runs on your own computer, stores nothing,
 and has no dependencies beyond Python.
 
+| Light | Dark |
+|---|---|
+| ![Light mode](docs/light.png) | ![Dark mode](docs/dark.png) |
+
 ## Run it
 
 ```bash
@@ -18,7 +22,8 @@ cd unsub-local
 python3 -m unsub_local
 ```
 
-Your browser opens a page served from `127.0.0.1`. Add one or more accounts,
+Your browser opens a page served from `127.0.0.1`. It follows your system's
+light or dark mode and has a button to switch. Add one or more accounts,
 scan, unsubscribe, then press **Log out & quit**.
 
 ## Logging in
@@ -51,7 +56,13 @@ Delete the app password afterwards if you want to be thorough.
 ## Privacy and safety
 
 - No server, no telemetry, no analytics. The only network connections are to
-  your mail provider and to the unsubscribe URLs of senders you pick.
+  your mail provider, to the unsubscribe URLs of senders you pick, and for
+  sender logos (see below).
+- Sender logos are loaded by your browser straight from each sender's own
+  website (`apple-touch-icon.png` or `favicon.ico`), never through a
+  third-party logo service. The sender's web server sees an anonymous icon
+  request from your IP address. Untick **Sender logos** before scanning if
+  you do not want that; senders then show a coloured initial instead.
 - Passwords are held in memory only and dropped on logout. Nothing is written
   to disk: no config file, no cache, no log.
 - The local page listens on `127.0.0.1` only and is protected by a random
