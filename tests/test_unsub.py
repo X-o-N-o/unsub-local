@@ -28,6 +28,13 @@ class ParsingTests(unittest.TestCase):
         self.assertFalse(mail.parse_list_unsubscribe(
             "<http://x.example/u>", "List-Unsubscribe=One-Click")["one_click"])
 
+    def test_group_key(self):
+        self.assertEqual(mail.group_key("janine@news.wiso.de"), "wiso.de")
+        self.assertEqual(mail.group_key("jonas@wiso.de"), "wiso.de")
+        self.assertEqual(mail.group_key("deals@mail.shop.co.uk"), "shop.co.uk")
+        self.assertEqual(mail.group_key("a@substack.com"), "a@substack.com")
+        self.assertEqual(mail.group_key("someone@gmail.com"), "someone@gmail.com")
+
     def test_special_folders(self):
         folders = mail.parse_special_folders([
             b'(\\HasNoChildren) "/" "INBOX"',

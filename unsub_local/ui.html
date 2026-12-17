@@ -97,6 +97,11 @@
   .logo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
               padding: 5px; background: #fff; opacity: 0; }
   .logo.has-img img { opacity: 1; }
+  li.sender.member { padding-left: 40px; background: var(--well); }
+  li.sender.member .logo { width: 34px; height: 34px; font-size: 15px; justify-self: end; }
+  button.fold { border: 0; padding: 2px 0; margin-top: 3px; color: var(--air);
+                text-transform: none; letter-spacing: 0; font: 600 12px var(--mono); }
+  button.fold:hover:not(:disabled) { background: none; color: var(--stamp); }
   .who { min-width: 0; }
   .name { font: 700 16px/1.25 var(--serif); overflow-wrap: anywhere; }
   .addr { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
@@ -172,6 +177,7 @@ const selected = {};       // account id -> Set of sender emails
 const filters = {};        // account id -> filter text
 const cleanupChoice = {};  // account id -> "" | "trash" | "archive"
 const monthsChoice = {};   // account id -> months to scan
+const expanded = new Set();   // "account id/group" rows that are unfolded
 const logoCache = new Map();  // domain -> working logo URL, or null if none
 let state = { accounts: [] };
 let busy = false;
@@ -303,15 +309,28 @@ function renderAccount(account) {
     return card;
   }
 
+  const byKey = new Map();
+  for (const sender of account.senders) {
+    if (!byKey.has(sender.group)) byKey.set(sender.group, { key: sender.group, members: [] });
+    byKey.get(sender.group).members.push(sender);
+  }
+  const groups = [...byKey.values()];
+  for (const group of groups) group.count = group.members.reduce((sum, s) => sum + s.count, 0);
+  groups.sort((a, b) => b.count - a.count);
+
   card.append(el("div", { className: "stats" },
-    stat(account.senders.length, "newsletter senders"),
+    stat(groups.length, "newsletter senders"),
     stat(account.senders.reduce((sum, s) => sum + s.count, 0), "mails from them"),
-    stat(account.senders.filter(s => s.status === "done").length, "unsubscribed")));
+    stat(groups.filter(g => g.members.every(s => s.status === "done")).length,
+      "unsubscribed")));
 
   const filterText = (filters[account.id] || "").toLowerCase();
-  const visible = account.senders.filter(s =>
-    (s.email + " " + s.name).toLowerCase().includes(filterText));
-  const pending = visible.filter(s => s.status === "pending");
+  const visible = groups.filter(g => g.members.some(s =>
+    (s.email + " " + s.name).toLowerCase().includes(filterText)));
+  const isOpen = g => g.members.some(s => s.status === "pending");
+  const isPicked = g => g.members.some(s => s.status === "pending" && picked.has(s.email));
+  const pending = visible.filter(isOpen).flatMap(g =>
+    g.members.filter(s => s.status === "pending"));
 
   const search = el("input", { type: "search", placeholder: "Filter senders",
     value: filters[account.id] || "", className: "grow", id: "search-" + account.id });
@@ -330,10 +349,11 @@ function renderAccount(account) {
   cleanup.value = cleanupChoice[account.id] || "";
   cleanup.onchange = () => { cleanupChoice[account.id] = cleanup.value; };
 
-  const count = pending.filter(s => picked.has(s.email)).length;
+  const count = visible.filter(isPicked).length;
   const bulk = el("button", { className: "primary", disabled: busy || !count,
     textContent: `Unsubscribe selected (${count})` });
-  bulk.onclick = () => unsubscribeMany(account, pending.filter(s => picked.has(s.email)));
+  bulk.onclick = () => unsubscribeMany(account, pending.filter(s => picked.has(s.email)),
+                                       true, count);
   card.append(el("div", { className: "row" }, search, cleanup, bulk));
 
   const all = el("input", { type: "checkbox", disabled: !pending.length,
@@ -343,14 +363,62 @@ function renderAccount(account) {
     render();
   };
   card.append(el("label", { className: "toggle select-all" }, all,
-    `Select all ${pending.length} open senders`));
+    `Select all ${visible.filter(isOpen).length} open senders`));
 
   card.append(el("ul", { className: "senders" },
-    ...visible.map(sender => renderSender(account, sender, picked))));
+    ...visible.flatMap(group => renderGroup(account, group, picked))));
   return card;
 }
 
-function renderSender(account, sender, picked) {
+// Several addresses of one domain (jane@acme.com, joe@acme.com) share a row.
+function renderGroup(account, group, picked) {
+  const members = group.members;
+  if (members.length === 1) return [renderSender(account, members[0], picked)];
+  const pending = members.filter(s => s.status === "pending");
+  const stuck = members.some(s => s.status === "manual" || s.status === "failed");
+  const id = account.id + "/" + group.key;
+  const open = expanded.has(id) || stuck;
+
+  const box = el("input", { type: "checkbox", disabled: !pending.length,
+    checked: pending.length > 0 && pending.every(s => picked.has(s.email)),
+    ariaLabel: "Select " + group.key });
+  box.onchange = () => {
+    pending.forEach(s => box.checked ? picked.add(s.email) : picked.delete(s.email));
+    render();
+  };
+  const fold = el("button", { className: "fold", type: "button", disabled: stuck,
+    textContent: (open ? "Hide" : "Show") + ` ${members.length} addresses` });
+  fold.onclick = () => { open ? expanded.delete(id) : expanded.add(id); render(); };
+  const names = [...new Set(members.map(s => s.name || s.email))].join(", ");
+  const newest = members.reduce((a, b) => b.latest > a.latest ? b : a);
+  const date = newest.latest > 0 ? new Date(newest.latest * 1000).toLocaleDateString() : "";
+
+  const action = el("div", { className: "action" });
+  if (pending.length) {
+    const button = el("button", { textContent: "Unsubscribe", disabled: busy });
+    button.onclick = () => unsubscribeMany(account, pending, false);
+    action.append(button, el("span", { className: "via" },
+      pending.length === members.length ? `all ${members.length} addresses`
+                                        : `${pending.length} of ${members.length} still open`));
+  } else if (members.every(s => s.status === "done")) {
+    action.append(el("span", { className: "stamp" }, "Unsubscribed"));
+  } else {
+    action.append(el("span", { className: "stamp manual" }, "Needs attention"));
+  }
+  const row = el("li", { className: "sender" + (pending.length ? "" : " settled") },
+    box, renderLogo(members[0]),
+    el("div", { className: "who" },
+      el("div", { className: "name" }, group.key),
+      el("div", { className: "addr", title: names }, names), fold),
+    el("div", { className: "count" }, String(group.count),
+      el("small", {}, group.count === 1 ? "mail" : "mails")),
+    el("div", { className: "latest" }, el("div", { className: "date" }, date),
+      el("div", { title: newest.subject }, newest.subject)),
+    action);
+  return open ? [row, ...members.map(s => renderSender(account, s, picked, true))] : [row];
+}
+
+function renderSender(account, sender, picked, member = false) {
   const settled = sender.status !== "pending";
   const box = el("input", { type: "checkbox", checked: picked.has(sender.email),
     disabled: settled, ariaLabel: "Select " + sender.email });
@@ -384,7 +452,8 @@ function renderSender(account, sender, picked) {
   if (sender.detail && sender.status !== "manual") {
     action.append(el("div", { className: "detail" }, sender.detail));
   }
-  return el("li", { className: "sender" + (settled ? " settled" : "") },
+  return el("li", { className: "sender" + (settled ? " settled" : "") +
+                               (member ? " member" : "") },
     box, renderLogo(sender),
     el("div", { className: "who" },
       el("div", { className: "name" }, sender.name || sender.email),
@@ -396,12 +465,12 @@ function renderSender(account, sender, picked) {
     action);
 }
 
-async function unsubscribeMany(account, senders, confirmFirst = true) {
+async function unsubscribeMany(account, senders, confirmFirst = true, rows = senders.length) {
   const cleanup = cleanupChoice[account.id] || "";
   if (confirmFirst) {
     const note = cleanup === "trash" ? " Their mails will be moved to the trash."
                : cleanup === "archive" ? " Their mails will be archived." : "";
-    if (!confirm(`Unsubscribe from ${senders.length} sender(s)?${note}`)) return;
+    if (!confirm(`Unsubscribe from ${rows} sender(s)?${note}`)) return;
   }
   busy = true;
   render();

@@ -43,7 +43,10 @@ Delete the app password afterwards if you want to be thorough.
 ## What it does
 
 1. Searches the inbox for mails with a `List-Unsubscribe` header and groups
-   them by sender. Only headers are fetched, never mail bodies, and mails are
+   them by sender domain, so `jane@acme.com` and `joe@news.acme.com` appear as
+   one `acme.com` row that you can unfold. Unsubscribing a row unsubscribes
+   every address in it. Shared domains such as `gmail.com` or `substack.com`
+   are never merged. Only headers are fetched, never mail bodies, and mails are
    not marked as read.
 2. For each sender you choose, it unsubscribes using the newest mail:
    - **one-click**: an RFC 8058 `POST` to the sender's unsubscribe URL.

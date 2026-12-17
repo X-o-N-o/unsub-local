@@ -34,6 +34,26 @@ FOLDER_FALLBACKS = {
               "gelöschte elemente"),
     "archive": ("archive", "archiv", "all mail", "alle nachrichten"),
 }
+# Domains shared by many unrelated senders. Their addresses are never grouped.
+SHARED_DOMAINS = frozenset("""
+gmail.com googlemail.com outlook.com hotmail.com live.com yahoo.com yahoo.de
+icloud.com me.com aol.com gmx.de gmx.net gmx.at gmx.ch web.de t-online.de
+freenet.de posteo.de mailbox.org proton.me protonmail.com
+substack.com beehiiv.com ghost.io buttondown.email buttondown.com
+medium.com mailchimpapp.net sendgrid.net convertkit.com kit.com
+google.com googlegroups.com github.com
+""".split())
+SECOND_LEVEL = frozenset("co com org net ac gov edu".split())
+
+
+def group_key(address):
+    """The domain a sender is grouped under, or the address if it stands alone."""
+    labels = address.rsplit("@", 1)[-1].split(".")
+    two_part = len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in SECOND_LEVEL
+    base = ".".join(labels[-3 if two_part else -2:])
+    return address if base in SHARED_DOMAINS else base
+
+
 ADDRESS_RE = re.compile(r"^[^@\s<>,;]+@[^@\s<>,;]+$")
 
 
@@ -329,6 +349,7 @@ class Account:
                 m = s["unsub"]
                 senders.append({
                     "email": s["email"], "name": s["name"], "count": len(s["uids"]),
+                    "group": group_key(s["email"]),
                     "latest": s["latest"], "subject": s["subject"],
                     "method": "one-click" if m["one_click"]
                               else "email" if m["mailto"] else "link",
